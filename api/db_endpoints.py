@@ -178,7 +178,6 @@ def db_healthcheck():
 def get_unique_lines_for_filters():
 
     payload = request.get_json(silent=True) or {}
-
     required_fields = ("stack", "pos", "pot", "hero", "street", "board")
     missing_fields = get_required_payload_fields(payload, required_fields)
 
@@ -285,8 +284,7 @@ def get_weighted_training_record():
 
         with database.get_connection() as connection:
             with connection.cursor(cursor_factory=RealDictCursor) as cursor:
-                query = sql.SQL(
-                    """
+                query = sql.SQL("""
                     select *
                     from public.poki
                     where stack = %s
@@ -300,8 +298,7 @@ def get_weighted_training_record():
                       and total_weight > 0
                     order by -ln(random()) / total_weight
                     limit 1
-                    """
-                ).format(
+                    """).format(
                     street_column=sql.Identifier(street_column),
                     board_filters=(
                         sql.SQL("\n                      ").join(board_filter_clauses)

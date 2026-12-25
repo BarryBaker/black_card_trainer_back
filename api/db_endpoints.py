@@ -244,14 +244,17 @@ def get_unique_lines_for_filters():
     )
 
 
-@db_blueprint.post("/train")
-def get_weighted_training_record():
-    payload = request.get_json(silent=True) or {}
-    required_fields = ("stack", "pos", "pot", "hero", "line", "street", "board")
+def get_training_payload(*, require_board=True):
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return None, (jsonify({"status": "error", "message": "Expected a JSON object"}), 400)
 
+    required_fields = ("stack", "pos", "pot", "hero", "line", "street")
+    if require_board:
+        required_fields += ("board",)
     missing_fields = get_required_payload_fields(payload, required_fields)
     if missing_fields:
-        return (
+        return None, (
             jsonify(
                 {
                     "status": "error",
@@ -262,59 +265,111 @@ def get_weighted_training_record():
             400,
         )
 
+    return payload, None
+
+
+def get_training_filters(payload):
     requested_lines = payload["line"]
     if not isinstance(requested_lines, list) or not requested_lines:
+        raise ValueError("Field 'line' must be a non-empty list")
+    if not all(isinstance(line, str) for line in requested_lines):
+        raise ValueError("Field 'line' must contain only strings")
+
+    street_column, street_value = get_street_filter_condition(payload["street"])
+    board_filter_clauses, board_filter_params = get_board_filter_clauses(
+        payload["street"], payload.get("board", {})
+    )
+    filters = sql.SQL("""
+        where stack = %s
+          and pos = %s
+          and pot = %s
+          and hero = %s
+          and {street_column} = %s
+          and line = any(%s)
+          {board_filters}
+          and total_weight is not null
+          and total_weight > 0
+        """).format(
+        street_column=sql.Identifier(street_column),
+        board_filters=sql.SQL(" ").join(board_filter_clauses),
+    )
+    params = [
+        payload["stack"],
+        payload["pos"],
+        payload["pot"],
+        payload["hero"],
+        street_value,
+        requested_lines,
+    ] + board_filter_params
+    return filters, params
+
+
+@db_blueprint.post("/boards")
+def get_unique_boards_for_filters():
+    payload, error = get_training_payload(require_board=False)
+    if error:
+        return error
+
+    try:
+        filters, params = get_training_filters(payload)
+        query = sql.SQL("""
+            select distinct board
+            from public.poki
+            {filters}
+              and board is not null
+            order by board
+            """).format(filters=filters)
+
+        with get_database().get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(query, params)
+                boards = [row[0] for row in cursor.fetchall()]
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception as exc:
+        current_app.logger.exception("Fetching unique boards failed")
         return (
             jsonify(
                 {
                     "status": "error",
-                    "message": "Field 'line' must be a non-empty list",
+                    "message": "Failed to fetch unique board values",
+                    "details": str(exc),
                 }
             ),
-            400,
+            500,
         )
 
-    database = get_database()
+    return jsonify({"boards": boards})
+
+
+@db_blueprint.post("/train")
+def get_weighted_training_record():
+    payload, error = get_training_payload()
+    if error:
+        return error
 
     try:
-        street_column, street_value = get_street_filter_condition(payload["street"])
-        board_filter_clauses, board_filter_params = get_board_filter_clauses(
-            payload["street"], payload["board"]
-        )
+        filters, params = get_training_filters(payload)
+        requested_boards = payload.get("boards", [])
+        if not isinstance(requested_boards, list) or not all(
+            isinstance(board, str) and board.strip() for board in requested_boards
+        ):
+            raise ValueError("Field 'boards' must be a list of non-empty strings")
 
-        with database.get_connection() as connection:
+        if requested_boards:
+            filters += sql.SQL(" and board = any(%s)")
+            params.append(requested_boards)
+
+        query = sql.SQL("""
+            select *
+            from public.poki
+            {filters}
+            order by -ln(random()) / total_weight
+            limit 1
+            """).format(filters=filters)
+
+        with get_database().get_connection() as connection:
             with connection.cursor(cursor_factory=RealDictCursor) as cursor:
-                query = sql.SQL("""
-                    select *
-                    from public.poki
-                    where stack = %s
-                      and pos = %s
-                      and pot = %s
-                      and hero = %s
-                      and {street_column} = %s
-                      and line = any(%s)
-                      {board_filters}
-                      and total_weight is not null
-                      and total_weight > 0
-                    order by -ln(random()) / total_weight
-                    limit 1
-                    """).format(
-                    street_column=sql.Identifier(street_column),
-                    board_filters=(
-                        sql.SQL("\n                      ").join(board_filter_clauses)
-                        if board_filter_clauses
-                        else sql.SQL("")
-                    ),
-                )
-                params = [
-                    payload["stack"],
-                    payload["pos"],
-                    payload["pot"],
-                    payload["hero"],
-                    street_value,
-                    requested_lines,
-                ] + board_filter_params
-
                 cursor.execute(query, params)
                 record = cursor.fetchone()
     except ValueError as exc:

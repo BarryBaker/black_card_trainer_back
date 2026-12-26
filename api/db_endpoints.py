@@ -247,7 +247,10 @@ def get_unique_lines_for_filters():
 def get_training_payload(*, require_board=True):
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
-        return None, (jsonify({"status": "error", "message": "Expected a JSON object"}), 400)
+        return None, (
+            jsonify({"status": "error", "message": "Expected a JSON object"}),
+            400,
+        )
 
     required_fields = ("stack", "pos", "pot", "hero", "line", "street")
     if require_board:
@@ -439,6 +442,7 @@ def get_weighted_training_record():
 
 @db_blueprint.post("/tree")
 def get_tree():
+
     payload = request.get_json(silent=True) or {}
     required_fields = ("id", "taskhand")
     missing_fields = get_required_payload_fields(payload, required_fields)
@@ -458,7 +462,14 @@ def get_tree():
 
     db = PokiDatabase()
     board, data, stack, pos, pot, line = db.get_poki_nth_board_and_data(payload["id"])
+    # print(
+    #     "board",
+    #     board,
+    #     "data",
+    #     list(data.items())[:5],
+    # )
     features, actions = extract_features(board, data)
+    # print(board, features.head(), actions.head())
     # scores = rank_single_features(features, actions)
     # for i in scores[:4]:
     #     print(i.feature_name, i.loss)
@@ -492,6 +503,7 @@ def get_tree():
         ) = get_best_single_feature(
             features, actions, all_feature_names=all_feature_names, level=level
         )
+        # print("best_score", best_score, true_ratios_str, false_ratios_str)
         mass = features.shape[0] / total_mass
         # print("splitben", best_score.feature_name)
         best_overall_action = max(overall_action_ratios, key=overall_action_ratios.get)
@@ -577,7 +589,7 @@ def get_tree():
     all_feature_names = features.loc[:, (features.nunique() > 1)].columns.tolist()
 
     tree = split(features, actions, all_feature_names, 0)
-
+    # print("tree", tree)
     overall_actions = tree["actions"]
 
     def build_result(subTree):

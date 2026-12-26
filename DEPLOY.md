@@ -42,7 +42,7 @@ is available through the local port.
 
 ```caddyfile
 trainer.YOUR-VPS-IP-WITH-DASHES.sslip.io {
-    @trainer_api path /api/health /api/db/lines /api/db/train /api/db/tree
+    @trainer_api path /api/health /api/db/lines /api/db/boards /api/db/train /api/db/tree
     handle @trainer_api {
         reverse_proxy 127.0.0.1:8001
     }
@@ -64,7 +64,18 @@ sudo systemctl reload caddy
 
 Set the Netlify build variable `VITE_BASE_URL` to
 `https://trainer.YOUR-VPS-IP-WITH-DASHES.sslip.io` and redeploy the frontend.
-The frontend appends `/api/db/lines`, `/api/db/train`, and `/api/db/tree`.
+The frontend appends `/api/db/lines`, `/api/db/boards`, `/api/db/train`, and
+`/api/db/tree`.
+
+To check that Caddy forwards the boards route, send an empty JSON object:
+
+```bash
+curl -i -H 'Content-Type: application/json' -d '{}' \
+  'https://trainer.YOUR-VPS-IP-WITH-DASHES.sslip.io/api/db/boards'
+```
+
+Expect HTTP 400 with a JSON list of missing fields. An empty HTTP 404 from
+Caddy indicates that the path missed the `@trainer_api` matcher.
 To verify TLS and CORS, send a preflight request using the deployed site origin:
 
 ```bash
